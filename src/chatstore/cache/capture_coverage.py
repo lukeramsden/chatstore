@@ -86,9 +86,12 @@ class CaptureCoverage:
             raise CoverageUnavailable('coverage recovery requires the writer transaction')
         row = cache.conn.execute('SELECT * FROM capture_coverage_attempts WHERE source=? AND scope=?', (source, scope)).fetchone()
         if row is not None:
-            if (row['token'], row['binding'], row['parent']) != (token, binding, parent):
+            # An attempt whose capture already committed its receipt can never resume:
+            # its point is acknowledged. Discard it; full coverage replaces its result.
+            dead = cache.conn.execute('SELECT 1 FROM native_capture_receipts WHERE token=?', (row['token'],)).fetchone()
+            if (row['token'], row['binding'], row['parent']) != (token, binding, parent) and dead is None:
                 raise CoverageUnavailable('coverage recovery cannot discard another prepared attempt')
-            cache.conn.execute('DELETE FROM capture_coverage_attempts WHERE token=?', (token,))
+            cache.conn.execute('DELETE FROM capture_coverage_attempts WHERE token=?', (row['token'],))
         return cls.begin(cache, source=source, scope=scope, token=token, binding=binding, parent=parent, full=True)
 
     @property

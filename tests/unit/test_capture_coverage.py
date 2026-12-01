@@ -152,3 +152,18 @@ def test_clean_coverage_continuation_uses_only_ranges_and_resights_old_heads(tmp
             cache.conn.set_trace_callback(None)
         assert not any('FROM records' in sql or 'FROM source_observations' in sql or 'FROM native_units' in sql for sql in statements)
         assert cache.get(values[0]['urn'])['observed_at'] == 200
+
+
+def test_full_recovery_discards_attempt_whose_capture_already_has_a_receipt(tmp_path):
+    with closing(Cache(tmp_path / 'cache.sqlite')) as cache:
+        with cache.write():
+            CaptureCoverage.begin(cache, source='whatsapp', scope=SCOPE, token='stale', binding='stale-binding', parent=None, full=True)
+        with cache.write(), pytest.raises(CoverageUnavailable, match='cannot discard another'):
+            CaptureCoverage.restart_full(cache, source='whatsapp', scope=SCOPE, token='next', binding='next-binding', parent='stale')
+        with cache.write():
+            # Acknowledged elsewhere: the stale attempt can never resume, so it is dead.
+            cache.conn.execute('INSERT INTO native_capture_receipts VALUES(?,?,?,?,?,?)',
+                               ('stale', 'stale-binding', 'whatsapp', SCOPE, run(1), 'native-capture:stale'))
+            attempt = CaptureCoverage.restart_full(cache, source='whatsapp', scope=SCOPE, token='next', binding='next-binding', parent='stale')
+            assert attempt.full
+            assert [row[0] for row in cache.conn.execute('SELECT token FROM capture_coverage_attempts')] == ['next']
