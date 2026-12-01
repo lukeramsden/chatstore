@@ -820,3 +820,44 @@ def test_header_changes_reextract_only_affected_keys_and_match_full_extraction(c
         assert 0 < emitted + withdrawn and emitted < total, (emitted, withdrawn, total)
         assert poll()['counts']['prepared_coverage_reused'] == 1
         assert_matches_full_extraction(cache, dd, cfg, ident)
+
+
+def test_message_without_chat_session_does_not_block_later_captures(collector, capsys):
+    """A chatless message row makes a capture partial; it must still be acknowledged.
+
+    The capture's rows are frozen at its native point, so retrying it can only
+    reproduce the same error, which stalled WhatsApp collection indefinitely.
+    """
+    root, dd, writer = collector
+    cli(capsys, 'init', '--whatsapp-path', str(root))
+    cfg, ident = load_config(dd), load_identity(dd)
+    columns = [row[1] for row in writer.execute('PRAGMA table_info(ZWAMESSAGE)')]
+    template = dict(zip(columns, writer.execute('SELECT * FROM ZWAMESSAGE WHERE Z_PK=1').fetchone(), strict=True))
+
+    def insert(pk, chat, stanza, text):
+        values = dict(template, Z_PK=pk, ZSORT=pk, ZCHATSESSION=chat, ZSTANZAID=stanza, ZTEXT=text, ZMEDIAITEM=None)
+        writer.execute(f"INSERT INTO ZWAMESSAGE({','.join(columns)}) VALUES({','.join('?' for _ in columns)})",
+                       [values[column] for column in columns])
+        writer.commit()
+
+    with closing(Cache(dd.cache)) as cache:
+        def poll():
+            result = collect_native(WhatsAppAdapter(), dd, cfg, ident, cache)
+            assert result is not None
+            return result
+        poll()
+        insert(9001, None, 'ORPHAN-1', 'no chat session')
+        orphaned = poll()
+        assert orphaned.exit_code == 5 and orphaned.run['status'] == 'partial'
+        assert [e['code'] for e in orphaned.run['errors']] == ['message_without_chat_session']
+        mirror_path = next((dd.root / 'native').glob('*.sqlite3'))
+        token = orphaned.run['snapshot']['prepared_native']['capture']['token']
+        with NativeMirror(mirror_path) as mirror:
+            assert mirror.pending() is None and mirror.continuation().token == token
+        insert(9002, 1, 'AFTER-ORPHAN', 'captured after the orphan')
+        later = poll()
+        capture = later.run['snapshot']['prepared_native']['capture']
+        assert capture['parent'] == token and later.run['mode'] == 'incremental'
+        assert later.exit_code == 0 and later.run['counts']['messages'] == 1
+        assert any(row['text'] == 'captured after the orphan' for row in cache.iter_records('messages'))
+        assert poll().run['counts']['prepared_coverage_reused'] == 1

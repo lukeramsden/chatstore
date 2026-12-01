@@ -1544,3 +1544,19 @@ chat with its first message, a new group member, a member leaving or being promo
 push names, a direct-chat rename, a chat deletion, a group creation date, a new owner
 JID, and an alias pair being added, removed or made ambiguous. A deliberately broken
 keyed path fails the check.
+
+
+## Partial prepared captures finish their point
+
+A prepared capture's rows are frozen at its native point. A `partial` run fails only on
+row-level data errors (for example `message_without_chat_session`, a WhatsApp message row
+with no chat), so retrying it reproduces the same result. Partial prepared runs used to
+skip their receipt and acknowledgement, so every poll retried the same point. On a real
+laptop, one chatless WhatsApp row stalled WhatsApp collection for 17 days while the
+collector logged each `partial` run as complete.
+
+A partial prepared run now finishes like a complete one: coverage, adapter checkpoint,
+canonical receipt and acknowledgement. Its status stays `partial` and it exits 5, so the
+errors are still reported. A failed run (an exception) still leaves the point pending for
+retry. The ordinary snapshot path is unchanged. A pending partial point left by an older
+version is recovered under the new policy, retired as failed and replaced.

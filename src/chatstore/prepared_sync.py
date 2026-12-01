@@ -41,6 +41,10 @@ from .config import Config, Identity
 from .paths import DataDir
 from .sync import SyncOutcome
 
+# Statuses of a canonical run that finished its prepared point: coverage, receipt and
+# acknowledgement. A partial run's errors are fixed by the frozen native point.
+FINISHED = ('complete', 'partial')
+
 
 def policy_signature(adapter: SourceAdapter, cfg: Config) -> str:
     from . import native_collector
@@ -140,14 +144,14 @@ class PreparedSync:
                     self.binding, source, scope, self.run_urn):
                 raise MirrorUnavailable('canonical native capture receipt binding conflict')
             completed = cache.revision_record(self.run_urn, row['receipt'].split(':', 2)[2])
-            if (completed is None or completed.get('status') != 'complete'
+            if (completed is None or completed.get('status') not in FINISHED
                     or completed.get('snapshot') != self.manifest()):
                 raise MirrorUnavailable('canonical native capture receipt has no retained complete run')
             return row['receipt']
         # A cold archive import preserves the complete sync-run record, even
         # though this local receipt projection is not itself an archive record.
         run = cache.get(self.run_urn)
-        if run is not None and run.get('status') == 'complete':
+        if run is not None and run.get('status') in FINISHED:
             if (run.get('source'), run.get('account_scope'), run.get('snapshot')) != (source, scope, self.manifest()):
                 raise MirrorUnavailable('restored native capture run binding conflict')
             with cache.write():
@@ -159,7 +163,7 @@ class PreparedSync:
             return
         parent_run = uuid.uuid5(uuid.NAMESPACE_URL, 'chatstore-native-capture/' + self.capture.parent).urn
         run = cache.get(parent_run)
-        if (run is None or run.get('status') != 'complete' or run.get('source') != source
+        if (run is None or run.get('status') not in FINISHED or run.get('source') != source
                 or run.get('account_scope') != scope):
             raise MirrorUnavailable('prepared capture parent has no complete canonical receipt')
         native = (run.get('snapshot') or {}).get('prepared_native', {})
@@ -167,7 +171,7 @@ class PreparedSync:
             raise MirrorUnavailable('prepared capture parent binding is missing')
 
     def commit_receipt(self, cache: Cache, source: str, scope: str, run: dict[str, Any]) -> str:
-        if not cache.conn.in_transaction or run.get('status') != 'complete' or run['urn'] != self.run_urn:
+        if not cache.conn.in_transaction or run.get('status') not in FINISHED or run['urn'] != self.run_urn:
             raise MirrorUnavailable('native capture receipt requires the complete canonical transaction')
         receipt = 'native-capture:' + self.binding + ':' + run['revision_digest']
         existing = cache.conn.execute('SELECT binding,receipt FROM native_capture_receipts WHERE token=?', (self.capture.token,)).fetchone()
@@ -271,6 +275,8 @@ def _retire_recovered_attempts(cache, prepared, source, scope):
         for token, binding in ancestors.items():
             urn = uuid.uuid5(uuid.NAMESPACE_URL, 'chatstore-native-capture/' + token).urn
             run = cache.get(urn)
+            # Recovery supersedes only unacknowledged points, which never committed a
+            # receipt; a partial one is retired here like any other.
             if run is None or run.get('status') == 'complete':
                 continue
             if ((run.get('source'), run.get('account_scope')) != (source, scope)
@@ -484,7 +490,7 @@ def _run_prepared_sync(adapter: SourceAdapter, dd: DataDir, cfg: Config, ident: 
         selected_events, _ = whatsapp_events.selection(prepared.mirror, prepared.capture.token)
     outcome = run_sync(adapter, dd, cfg, ident, cache, full=full, prepared=prepared,
                        capture_state=capture_state, selected_message_rowids=selected, reuse_prepared_coverage=reuse_coverage, reuse_prepared_headers=reuse_headers, selected_whatsapp_event_rowids=selected_events, selected_whatsapp_header_keys=selected_headers)
-    if outcome.exit_code == 0:
+    if outcome.run.get('status') in FINISHED:
         receipt = prepared.receipt(cache, adapter.source, scope)
         if receipt is None:
             raise MirrorUnavailable('complete prepared sync has no committed canonical receipt')
