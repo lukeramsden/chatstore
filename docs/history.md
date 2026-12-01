@@ -150,6 +150,15 @@ Existing caches need one `sync` per source to pick up the new WhatsApp records.
   reported, and failed runs still retry. A source stuck on an older version catches up on
   the first sync after upgrading.
 
+## v1.3.4 — finish the partial-capture fix (2026-12-01)
+
+- 1.3.3 also acknowledged a stuck point straight from a partial run record left by an
+  older version. That record's coverage never finished, so the next capture failed with
+  `coverage recovery cannot discard another prepared attempt`. Only complete run records
+  are acknowledged that way now. Full coverage recovery discards an attempt whose capture
+  already has a receipt, so an affected cache heals on its next sync with one full
+  re-extraction (#27).
+
 ## Plan corrections worth remembering
 
 | Plan assumption | What evidence showed |
