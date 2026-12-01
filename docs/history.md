@@ -141,6 +141,15 @@ Existing caches need one `sync` per source to pick up the new WhatsApp records.
 - Selective syncs apply the same rule to whole collision groups, and withdraw an extended
   event once its collision resolves. The results match full extraction.
 
+## v1.3.3 — partial captures no longer stall a source (2026-12-01)
+
+- A prepared capture that finishes `partial` (row-level data errors such as a WhatsApp
+  message row with no chat) now commits its receipt and acknowledges its native point
+  (#26). Previously every poll retried the same frozen point, so one bad row stopped all
+  later collection for that source while the run kept exiting 5. The errors are still
+  reported, and failed runs still retry. A source stuck on an older version catches up on
+  the first sync after upgrading.
+
 ## Plan corrections worth remembering
 
 | Plan assumption | What evidence showed |

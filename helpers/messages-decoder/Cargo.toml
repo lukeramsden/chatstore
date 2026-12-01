@@ -1,6 +1,6 @@
 [package]
 name = "chatstore-messages-decoder"
-version = "1.3.2"
+version = "1.3.3"
 edition = "2021"
 publish = false
 
