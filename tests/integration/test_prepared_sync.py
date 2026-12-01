@@ -79,7 +79,7 @@ def test_commit_before_ack_failure_retries_without_extraction_or_journal_changes
     assert sync(capture).exit_code == 0 and adapter.calls == 1
 
 
-def test_failed_or_partial_capture_has_no_receipt_or_native_checkpoint(capture):
+def test_failed_capture_has_no_receipt_but_partial_capture_finishes_its_point(capture):
     adapter, _, _, ident, cache, prepared, *_ = capture
     scope = ident.scope_for('messages')
     adapter.fail = True
@@ -89,12 +89,14 @@ def test_failed_or_partial_capture_has_no_receipt_or_native_checkpoint(capture):
     assert not cache.conn.execute('SELECT 1 FROM native_capture_receipts').fetchone()
     assert cache.get_checkpoint('messages', scope, 'native_capture') is None
     adapter.fail = False
+    # Row-level errors are fixed by the frozen native point, so retrying cannot clear
+    # them: a partial capture commits its receipt and is acknowledged.
     adapter.partial = True
-    assert sync(capture).exit_code == 5
-    assert prepared.mirror.pending() == prepared.capture
-    assert not cache.conn.execute('SELECT 1 FROM native_capture_receipts').fetchone()
-    adapter.partial = False
-    assert sync(capture).exit_code == 0
+    outcome = sync(capture)
+    assert outcome.exit_code == 5 and outcome.run['status'] == 'partial'
+    assert prepared.mirror.pending() is None and prepared.mirror.continuation() == prepared.capture
+    assert cache.conn.execute('SELECT count(*) FROM native_capture_receipts').fetchone()[0] == 1
+    assert cache.get_checkpoint('messages', scope, 'native_capture') is not None
     assert cache.conn.execute('SELECT count(*) FROM records WHERE kind=\'sync_runs\'').fetchone()[0] == 1
 
 

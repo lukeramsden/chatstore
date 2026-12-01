@@ -85,18 +85,22 @@ def run_sync(adapter: SourceAdapter, dd: DataDir, cfg: Config, ident: Identity, 
         run["coverage"] = (coverage if coverage is not None else cache.coverage(adapter.source, scope)) | {"notes": list(stats.notes)}
         run["checkpoints"] = dict(stats.checkpoints) or None
         rec = record("sync_runs", run_urn, adapter.source, scope, **run)
+        # A prepared capture's rows are frozen at its native point, so a partial run
+        # (row-level data errors) can only ever reproduce itself: finish it like a
+        # complete one, or one bad source row would block that source forever.
+        finished = status == 'complete' or (status == 'partial' and prepared is not None)
         with cache.write():
-            if status == 'complete' and prepared is not None:
+            if finished and prepared is not None:
                 prepared.validate(adapter, cfg, scope)
                 prepared.check_parent(cache, adapter.source, scope)
-            if status == 'complete' and capture_state is not None:
+            if finished and capture_state is not None:
                 state = capture_state.finish(at=started, run=run_urn)
                 if state['absent']:
                     stats.bump('absent_from_source:withdrawn', state['absent'])
                     run['counts'] = dict(stats.counts) | {'unsupported': dict(stats.unsupported), 'written': dict(written)}
                     rec = record('sync_runs', run_urn, adapter.source, scope, **run)
             cache.upsert(rec, observed_at=run['finished_at'] or started, sync_run=run_urn)
-            if status == 'complete':
+            if finished:
                 cache.set_checkpoint(adapter.source, scope, 'adapter', stats.checkpoints)
                 if prepared is not None:
                     prepared.commit_receipt(cache, adapter.source, scope, rec)
