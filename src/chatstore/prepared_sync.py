@@ -150,8 +150,10 @@ class PreparedSync:
             return row['receipt']
         # A cold archive import preserves the complete sync-run record, even
         # though this local receipt projection is not itself an archive record.
+        # Only `complete` qualifies: a partial record without a receipt is an
+        # unfinished attempt from an older version, whose coverage never finished.
         run = cache.get(self.run_urn)
-        if run is not None and run.get('status') in FINISHED:
+        if run is not None and run.get('status') == 'complete':
             if (run.get('source'), run.get('account_scope'), run.get('snapshot')) != (source, scope, self.manifest()):
                 raise MirrorUnavailable('restored native capture run binding conflict')
             with cache.write():

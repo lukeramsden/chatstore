@@ -344,3 +344,28 @@ def test_raw_projection_implementation_change_invalidates_pending_capture(captur
     assert prepared.mirror.pending() == prepared.capture
     monkeypatch.setattr(owner, parts[-1], original)
     assert sync(capture).exit_code == 0
+
+
+def test_unfinished_partial_run_record_is_rerun_not_acknowledged(capture):
+    """Older versions left a partial run record with no receipt and unfinished coverage.
+
+    Only a complete record (as restored by an archive import) may be acknowledged
+    from the record alone; a partial one must run again and finish its point.
+    """
+    from chatstore.canonical.records import now_ms, record
+
+    adapter, _, _, ident, cache, prepared, *_ = capture
+    scope = ident.scope_for('messages')
+    at = now_ms()
+    stale = record('sync_runs', prepared.run_urn, 'messages', scope, started_at=at, finished_at=at, status='partial',
+                   mode='incremental', snapshot=prepared.manifest(), checkpoints=None, counts={}, coverage=None,
+                   errors=[{'code': 'message_without_chat_session', 'count': 1, 'sample': 'older version'}],
+                   adapter_version=adapter.version, parser_version=None)
+    with cache.write():
+        cache.upsert(stale, observed_at=at, sync_run=prepared.run_urn)
+    assert prepared.receipt(cache, 'messages', scope) is None
+    assert prepared.mirror.pending() == prepared.capture
+    outcome = sync(capture)
+    assert outcome.exit_code == 0 and outcome.run['status'] == 'complete'
+    assert prepared.mirror.pending() is None
+    assert cache.conn.execute('SELECT count(*) FROM native_capture_receipts').fetchone()[0] == 1
