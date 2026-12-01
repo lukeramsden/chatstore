@@ -9,7 +9,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: macos-14   # Apple silicon
+          - runner: macos-15   # Apple silicon (GitHub retired macos-14)
             arch: arm64
           - runner: macos-15-intel   # Intel
             arch: x86_64
